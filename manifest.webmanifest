@@ -1,0 +1,25 @@
+{
+  "name": "PortaSmartQR — Timbre por Celular",
+  "short_name": "PortaSmartQR",
+  "description": "Timbre y portero virtual por QR para celular en packs de 1, 2, 4, 6 y 8 UF.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

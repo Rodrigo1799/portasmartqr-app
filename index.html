@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>PortaSmartQR — Packs hasta 8 UF</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PortaSmartQR" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">QR</span>
+      <div>
+        <h1>PortaSmartQR</h1>
+        <p class="subtitle">Timbre virtual por celular · Solo avisos</p>
+      </div>
+    </div>
+    <button id="themeToggle" type="button" class="btn btn-ghost" aria-label="Cambiar tema">
+      Modo Claro
+    </button>
+  </header>
+
+  <main class="container">
+    <div class="mode-switch" role="tablist" aria-label="Vista de la aplicación">
+      <button id="tabAdmin" type="button" class="tab active">Configurar Unidades</button>
+      <button id="tabVisitor" type="button" class="tab">Vista Visitante (QR)</button>
+      <button id="tabSalesContact" type="button" class="tab tab-sales">Ventas y mantenimiento</button>
+    </div>
+
+    <!-- PANEL RÁPIDO VENTAS Y MANTENIMIENTO -->
+    <section id="salesContactBox" class="card sales-box hidden" aria-label="Ventas y mantenimiento">
+      <div class="sales-box-header">
+        <div>
+          <h2>Ventas y mantenimiento — PortaSmartQR</h2>
+          <p class="muted">Asesoramiento, ventas y mantenimiento: Rodrigo Aluz · Electricista Residencial</p>
+        </div>
+        <button id="closeSalesContactBtn" type="button" class="btn btn-ghost">Cerrar</button>
+      </div>
+
+      <div class="sales-actions">
+        <a
+          id="salesWhatsAppLink"
+          class="sales-channel-btn sales-wa"
+          href="https://wa.me/5492615056592?text=Hola%20Rodrigo%2C%20quiero%20consultar%20por%20ventas%20y%20mantenimiento%20de%20PortaSmartQR."
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <strong>WhatsApp Ventas y Mantenimiento</strong>
+          <span>+54 261 5056592</span>
+        </a>
+
+        <a
+          id="salesMailLink"
+          class="sales-channel-btn sales-mail"
+          href="mailto:porteroqr@proton.me?subject=Consulta%20Ventas%20y%20Mantenimiento%20PortaSmartQR&body=Hola%20Rodrigo%2C%20quiero%20consultar%20por%20ventas%20y%20mantenimiento%20de%20PortaSmartQR."
+        >
+          <strong>Mail Ventas y Mantenimiento</strong>
+          <span>porteroqr@proton.me</span>
+        </a>
+      </div>
+    </section>
+
+    <!-- PANEL ADMINISTRADOR -->
+    <section id="adminView" class="card">
+      <h2>Configuración del edificio o vivienda</h2>
+
+      <div class="form-group">
+        <label for="placeName">Nombre del lugar / consorcio</label>
+        <input
+          id="placeName"
+          name="placeName"
+          type="text"
+          placeholder="Ej: Edificio San Martín / Complejo Los Álamos"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="reportEmail">Correo para reporte mensual de timbres</label>
+        <input
+          id="reportEmail"
+          name="reportEmail"
+          type="email"
+          placeholder="Ej: administracion@consorcio.com"
+        />
+      </div>
+
+      <div class="form-group">
+        <label for="packSelect">Pack de unidades (máx. 8 UF)</label>
+        <select id="packSelect" name="pack">
+          <option value="1">1 UF</option>
+          <option value="2">2 UF</option>
+          <option value="4" selected>4 UF</option>
+          <option value="6">6 UF</option>
+          <option value="8">8 UF</option>
+        </select>
+      </div>
+
+      <div id="unitsList" class="units-editor">
+        <!-- Unidades generadas dinámicamente desde app.js (1 a 8 UF) -->
+      </div>
+
+      <div class="actions-row">
+        <button id="saveConfigBtn" type="button" class="btn btn-primary" data-save-config>
+          Guardar configuración
+        </button>
+        <button id="previewVisitor" type="button" class="btn btn-secondary">
+          Probar como visitante
+        </button>
+      </div>
+
+      <p id="statusMsg" class="status-msg" aria-live="polite"></p>
+
+      <!-- HISTORIAL DE TIMBRES EN ADMIN -->
+      <hr class="divider" />
+      <div class="logs-header">
+        <div>
+          <h2>Registro de visitantes</h2>
+          <p class="muted">Día, hora y quién tocó el timbre (descarga mensual automática)</p>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button id="exportLogsNowBtn" type="button" class="btn btn-ghost">
+            Exportar y enviar ahora
+          </button>
+          <button id="clearLogsBtn" type="button" class="btn btn-ghost">
+            Limpiar historial
+          </button>
+        </div>
+      </div>
+      <div id="adminLogsList" class="logs-list"></div>
+    </section>
+
+    <!-- VISTA VISITANTE (LO QUE VERÍA QUIEN ESCANEA EL QR) -->
+    <section id="visitorView" class="card hidden">
+      <div class="visitor-header">
+        <span class="pill">Completá tus datos y tocá la unidad</span>
+        <h2 id="visitorTitle">PortaSmartQR</h2>
+        <p class="muted">Aviso directo al celular por WhatsApp (sin conexión eléctrica).</p>
+      </div>
+
+      <!-- FORMULARIO DATOS DEL VISITANTE -->
+      <div class="visitor-form-box">
+        <div class="form-group">
+          <label for="visitorName">Tu nombre (opcional)</label>
+          <input
+            id="visitorName"
+            type="text"
+            placeholder="Ej: Juan Pérez"
+            autocomplete="name"
+          />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="visitorType">Motivo / Tipo</label>
+            <select id="visitorType">
+              <option value="Visita particular">Visita particular</option>
+              <option value="Paquetería / Correo">Paquetería / Correo</option>
+              <option value="Delivery">Delivery</option>
+              <option value="Servicio técnico">Servicio técnico</option>
+              <option value="Proveedor / Empresa">Proveedor / Empresa</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="visitorCompany">Empresa (si aplica)</label>
+            <input
+              id="visitorCompany"
+              type="text"
+              placeholder="Ej: Andreani, PedidosYa, Ecogas..."
+            />
+          </div>
+        </div>
+      </div>
+
+      <div id="visitor-units" class="visitor-grid"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>PortaSmartQR · Ventas y mantenimiento: Rodrigo Aluz · Contacto: porteroqr@proton.me</p>
+  </footer>
+
+  <script src="app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./service-worker.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
