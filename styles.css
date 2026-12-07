@@ -197,10 +197,6 @@ h2 {
   padding: 16px;
 }
 
-.hidden {
-  display: none;
-}
-
 .form-group {
   margin-bottom: 14px;
 }
@@ -449,4 +445,9 @@ select {
 .unit-card input[type="checkbox"] {
   width: auto;
   margin: 0;
+}
+
+/* Al final para ganar en cascada frente a .card, .unit-card o .sales-box */
+.hidden {
+  display: none;
 }

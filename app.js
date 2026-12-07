@@ -9,9 +9,9 @@
   const ADMIN_PASSWORD = "changeme123";
   const ADMIN_AUTH_KEY = "portasmartqr_admin_ok_v1";
 
-  // Packs permitidos y límite máximo de 8 UF
-  const ALLOWED_PACKS = [1, 2, 4, 6, 8];
-  const MAX_UNITS = 8;
+  // Packs permitidos: 1, 2, 4, 6, 8, 10 y 12 UF
+  const ALLOWED_PACKS = [1, 2, 4, 6, 8, 10, 12];
+  const MAX_UNITS = 12;
   const MAX_PHONES_PER_UNIT = 4;
 
   function safeRun(fn) {
@@ -24,6 +24,14 @@
 
   function sanitizePhone(phone) {
     return String(phone || "").replace(/\D+/g, "");
+  }
+
+  function sanitizeDirKey(raw) {
+    return String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/g, "-")
+      .replace(/^-+|-+$/g, "");
   }
 
   function cloneData(obj) {
@@ -45,16 +53,26 @@
       const contacts = createEmptyContacts();
 
       if (id === 1) {
-        contacts[0] = { slot: 1, name: "Contacto 1", phone: "5492615056592", enabled: true };
+        contacts[0] = {
+          slot: 1,
+          name: "Contacto 1",
+          phone: "5492615056592",
+          enabled: true
+        };
       } else if (id === 2) {
-        contacts[0] = { slot: 1, name: "Contacto 1", phone: "5491130033388", enabled: true };
+        contacts[0] = {
+          slot: 1,
+          name: "Contacto 1",
+          phone: "5491130033388",
+          enabled: true
+        };
       }
 
       return {
         id,
         name: `UF ${id}`,
         familyName: "",
-        active: id <= MAX_UNITS,
+        active: true,
         featuresEnabled: true,
         contacts
       };
@@ -82,8 +100,9 @@
     return (
       safeRun(() => {
         const params = new URLSearchParams(window.location.search || "");
-        const rawDir = (params.get("dir") || "").trim().toLowerCase();
-        return rawDir || DEFAULT_DIR;
+        const rawDir = params.get("dir") || params.get("lugar") || "";
+        const cleanDir = sanitizeDirKey(rawDir);
+        return cleanDir || DEFAULT_DIR;
       }) || DEFAULT_DIR
     );
   }
@@ -100,12 +119,13 @@
   }
 
   function getBaseConfig(dirKey) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
     const source =
-      DEFAULT_DIRS_CONFIG[dirKey] ||
+      DEFAULT_DIRS_CONFIG[cleanKey] ||
       DEFAULT_DIRS_CONFIG["chuquisaca-8109"] ||
       DEFAULT_DIRS_CONFIG.default;
     const copy = cloneData(source);
-    copy.dir = dirKey;
+    copy.dir = cleanKey;
     return copy;
   }
 
@@ -152,7 +172,8 @@
   }
 
   function normalizeConfig(raw, dirKey) {
-    const fallback = getBaseConfig(dirKey);
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const fallback = getBaseConfig(cleanKey);
     if (!raw || typeof raw !== "object") {
       return fallback;
     }
@@ -164,7 +185,7 @@
         id: idx + 1,
         name: `UF ${idx + 1}`,
         familyName: "",
-        active: idx < MAX_UNITS,
+        active: true,
         featuresEnabled: true,
         contacts: createEmptyContacts()
       };
@@ -190,7 +211,7 @@
           ? existing.featuresEnabled
           : preset.featuresEnabled !== false;
 
-      let contacts = normalizeContacts(
+      const contacts = normalizeContacts(
         existing && existing.contacts,
         preset.contacts
       );
@@ -228,7 +249,7 @@
       typeof raw.reportEmail === "string" ? raw.reportEmail.trim() : "";
 
     return {
-      dir: dirKey,
+      dir: cleanKey,
       placeName,
       reportEmail,
       pack,
@@ -237,46 +258,59 @@
   }
 
   function loadConfig(dirKey) {
-    const saved = safeRun(() => localStorage.getItem(STORAGE_PREFIX + dirKey));
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const saved = safeRun(() => localStorage.getItem(STORAGE_PREFIX + cleanKey));
     if (saved) {
       const parsed = safeRun(() => JSON.parse(saved));
       if (parsed && typeof parsed === "object") {
-        return normalizeConfig(parsed, dirKey);
+        return normalizeConfig(parsed, cleanKey);
       }
     }
-    return getBaseConfig(dirKey);
+    return getBaseConfig(cleanKey);
   }
 
   function saveConfig(dirKey, config) {
-    const normalized = normalizeConfig(config, dirKey);
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const normalized = normalizeConfig(config, cleanKey);
     safeRun(() => {
-      localStorage.setItem(STORAGE_PREFIX + dirKey, JSON.stringify(normalized));
+      localStorage.setItem(
+        STORAGE_PREFIX + cleanKey,
+        JSON.stringify(normalized)
+      );
     });
     return normalized;
   }
 
   // --- GESTIÓN DE REGISTRO DE VISITANTES (LOGS) Y DESCARGA MENSUAL ---
   function loadLogs(dirKey) {
-    const saved = safeRun(() => localStorage.getItem(LOGS_STORAGE_PREFIX + dirKey));
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const saved = safeRun(() =>
+      localStorage.getItem(LOGS_STORAGE_PREFIX + cleanKey)
+    );
     if (!saved) return [];
     const parsed = safeRun(() => JSON.parse(saved));
     return Array.isArray(parsed) ? parsed : [];
   }
 
   function saveLogEntry(dirKey, entry) {
-    const logs = loadLogs(dirKey);
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const logs = loadLogs(cleanKey);
     logs.unshift(entry);
     const trimmed = logs.slice(0, 500);
     safeRun(() => {
-      localStorage.setItem(LOGS_STORAGE_PREFIX + dirKey, JSON.stringify(trimmed));
+      localStorage.setItem(
+        LOGS_STORAGE_PREFIX + cleanKey,
+        JSON.stringify(trimmed)
+      );
     });
     renderAdminLogs();
     return entry;
   }
 
   function clearLogs(dirKey) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
     safeRun(() => {
-      localStorage.removeItem(LOGS_STORAGE_PREFIX + dirKey);
+      localStorage.removeItem(LOGS_STORAGE_PREFIX + cleanKey);
     });
     renderAdminLogs();
   }
@@ -313,10 +347,20 @@
       escapeCsvCell(log.familyName || "-"),
       escapeCsvCell(log.contactName || "-")
     ]);
-    return "\uFEFF" + [headers.map(escapeCsvCell).join(";"), ...rows.map((r) => r.join(";"))].join("\r\n");
+    return (
+      "\uFEFF" +
+      [headers.map(escapeCsvCell).join(";"), ...rows.map((r) => r.join(";"))].join(
+        "\r\n"
+      )
+    );
   }
 
-  function triggerMonthlyDownloadAndMail(dirKey, logsToExport, monthLabel, openMailClient = true) {
+  function triggerMonthlyDownloadAndMail(
+    dirKey,
+    logsToExport,
+    monthLabel,
+    openMailClient = true
+  ) {
     if (!Array.isArray(logsToExport) || logsToExport.length === 0) return false;
 
     const csvContent = buildLogsCsv(logsToExport);
@@ -356,7 +400,11 @@
         `(Nota: El archivo .csv completo se descargó en tu dispositivo por si querés adjuntarlo).\n` +
         `PortaSmartQR`;
 
-      const mailtoUrl = `mailto:${encodeURIComponent(state.reportEmail)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      const mailtoUrl = `mailto:${encodeURIComponent(
+        state.reportEmail
+      )}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
+        body
+      )}`;
       setTimeout(() => {
         window.location.href = mailtoUrl;
       }, 450);
@@ -459,7 +507,11 @@
 
     const baseMsg = `Hola, aviso llegada y toqué el timbre PortaSmartQR para ${targetLabel}${contactSuffix} (${placeName}).${whoText}`;
 
-    if (coords && typeof coords.lat === "number" && typeof coords.lng === "number") {
+    if (
+      coords &&
+      typeof coords.lat === "number" &&
+      typeof coords.lng === "number"
+    ) {
       const lat = coords.lat.toFixed(6);
       const lng = coords.lng.toFixed(6);
       const mapsUrl = `https://maps.google.com/?q=${lat},${lng}`;
@@ -478,7 +530,13 @@
     contact = null
   ) {
     const cleanPhone = sanitizePhone(phone);
-    const text = buildWhatsAppMessage(unit, placeName, coords, visitorData, contact);
+    const text = buildWhatsAppMessage(
+      unit,
+      placeName,
+      coords,
+      visitorData,
+      contact
+    );
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
   }
 
@@ -525,7 +583,7 @@
     });
   }
 
-  const currentDir = getCurrentDir();
+  let currentDir = getCurrentDir();
   let state = loadConfig(currentDir);
 
   function setStatusMessage(msg) {
@@ -683,7 +741,9 @@
       const count = clampPack(state.pack, 4);
       for (let i = 1; i <= MAX_UNITS; i += 1) {
         const nameInput = document.getElementById(`unitName${i}`);
-        const card = nameInput ? nameInput.closest(".unit-card, .unit-row") : null;
+        const card = nameInput
+          ? nameInput.closest(".unit-card, .unit-row")
+          : null;
         if (card) {
           card.classList.toggle("hidden", i > count);
         }
@@ -729,7 +789,9 @@
         const bottom = document.createElement("div");
         bottom.className = "log-item-bottom";
         const famText = log.familyName ? ` (Flia. ${log.familyName})` : "";
-        const contactText = log.contactName ? ` · Destino: ${log.contactName}` : "";
+        const contactText = log.contactName
+          ? ` · Destino: ${log.contactName}`
+          : "";
         bottom.textContent = `Tocó a: ${log.unitName}${famText}${contactText} · Motivo: ${log.visitorType}`;
 
         item.appendChild(top);
@@ -743,10 +805,14 @@
     safeRun(() => {
       ensureConfigControlsUI();
 
+      const codeInput = document.getElementById("placeCode");
       const buildingInput = document.getElementById("placeName");
       const reportEmailInput = document.getElementById("reportEmail");
       const packSelect = document.getElementById("packSelect");
 
+      if (codeInput) {
+        codeInput.value = currentDir;
+      }
       if (buildingInput) {
         buildingInput.value = state.placeName;
       }
@@ -793,9 +859,25 @@
   function readEditorForm() {
     return (
       safeRun(() => {
+        const codeInput = document.getElementById("placeCode");
         const buildingInput = document.getElementById("placeName");
         const reportEmailInput = document.getElementById("reportEmail");
         const packSelect = document.getElementById("packSelect");
+
+        const targetDir =
+          codeInput && sanitizeDirKey(codeInput.value)
+            ? sanitizeDirKey(codeInput.value)
+            : currentDir;
+
+        if (targetDir !== currentDir) {
+          currentDir = targetDir;
+          state = loadConfig(currentDir);
+          safeRun(() => {
+            const url = new URL(window.location.href);
+            url.searchParams.set("dir", currentDir);
+            window.history.replaceState({}, "", url.toString());
+          });
+        }
 
         const nextPlace =
           buildingInput && buildingInput.value.trim()
@@ -818,36 +900,45 @@
           const nameInput = document.getElementById(`unitName${num}`);
           const familyInput = document.getElementById(`unitFamily${num}`);
 
-          const contacts = Array.from({ length: MAX_PHONES_PER_UNIT }, (_, cIdx) => {
-            const cNum = cIdx + 1;
-            const prevContact = (unit.contacts && unit.contacts[cIdx]) || {
-              slot: cNum,
-              name: "",
-              phone: "",
-              enabled: true
-            };
+          const contacts = Array.from(
+            { length: MAX_PHONES_PER_UNIT },
+            (_, cIdx) => {
+              const cNum = cIdx + 1;
+              const prevContact = (unit.contacts && unit.contacts[cIdx]) || {
+                slot: cNum,
+                name: "",
+                phone: "",
+                enabled: true
+              };
 
-            const pNameInput = document.getElementById(`unit${num}PhoneName${cNum}`);
-            const pPhoneInput = document.getElementById(`unit${num}Phone${cNum}`);
+              const pNameInput = document.getElementById(
+                `unit${num}PhoneName${cNum}`
+              );
+              const pPhoneInput = document.getElementById(
+                `unit${num}Phone${cNum}`
+              );
 
-            const name = pNameInput
-              ? pNameInput.value.trim()
-              : prevContact.name || "";
-            const phone = pPhoneInput
-              ? sanitizePhone(pPhoneInput.value)
-              : sanitizePhone(prevContact.phone || "");
+              const name = pNameInput
+                ? pNameInput.value.trim()
+                : prevContact.name || "";
+              const phone = pPhoneInput
+                ? sanitizePhone(pPhoneInput.value)
+                : sanitizePhone(prevContact.phone || "");
 
-            return {
-              slot: cNum,
-              name,
-              phone,
-              enabled: prevContact.enabled !== false
-            };
-          });
+              return {
+                slot: cNum,
+                name,
+                phone,
+                enabled: prevContact.enabled !== false
+              };
+            }
+          );
 
           return {
             id: num,
-            active: activeCheckbox ? Boolean(activeCheckbox.checked) : unit.active,
+            active: activeCheckbox
+              ? Boolean(activeCheckbox.checked)
+              : unit.active,
             featuresEnabled: featuresCheckbox
               ? Boolean(featuresCheckbox.checked)
               : unit.featuresEnabled !== false,
@@ -952,7 +1043,6 @@
         contact
       );
 
-      // En iOS/iPhone evita el bloqueo de popups tras un await y abre WhatsApp directo
       window.location.href = finalUrl;
     });
 
@@ -1128,6 +1218,20 @@
 
   function bindEvents() {
     safeRun(() => {
+      const codeInput = document.getElementById("placeCode");
+      if (codeInput) {
+        codeInput.addEventListener("change", () => {
+          const nextDir = sanitizeDirKey(codeInput.value) || DEFAULT_DIR;
+          if (nextDir !== currentDir) {
+            currentDir = nextDir;
+            state = loadConfig(currentDir);
+            fillEditorForm();
+            renderVisitorView();
+            setStatusMessage(`Cargada dirección: ${currentDir}`);
+          }
+        });
+      }
+
       const packSelect = document.getElementById("packSelect");
       if (packSelect) {
         packSelect.addEventListener("change", () => {
@@ -1212,7 +1316,9 @@
 
       const tabSalesContact = document.getElementById("tabSalesContact");
       const salesContactBox = document.getElementById("salesContactBox");
-      const closeSalesContactBtn = document.getElementById("closeSalesContactBtn");
+      const closeSalesContactBtn = document.getElementById(
+        "closeSalesContactBtn"
+      );
 
       if (tabSalesContact && salesContactBox) {
         tabSalesContact.addEventListener("click", (event) => {

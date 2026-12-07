@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f172a" />
-  <title>PortaSmartQR — Packs hasta 8 UF</title>
+  <title>PortaSmartQR — Packs 1 a 12 UF</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -72,6 +72,16 @@
       <h2>Configuración del edificio o vivienda</h2>
 
       <div class="form-group">
+        <label for="placeCode">Dirección / identificador del QR</label>
+        <input
+          id="placeCode"
+          name="placeCode"
+          type="text"
+          placeholder="Ej: chuquisaca-8109 o edificio-2-uf"
+        />
+      </div>
+
+      <div class="form-group">
         <label for="placeName">Nombre del lugar / consorcio</label>
         <input
           id="placeName"
@@ -92,18 +102,20 @@
       </div>
 
       <div class="form-group">
-        <label for="packSelect">Pack de unidades (máx. 8 UF)</label>
+        <label for="packSelect">Pack de unidades (1, 2, 4, 6, 8, 10 o 12 UF)</label>
         <select id="packSelect" name="pack">
           <option value="1">1 UF</option>
           <option value="2">2 UF</option>
           <option value="4" selected>4 UF</option>
           <option value="6">6 UF</option>
           <option value="8">8 UF</option>
+          <option value="10">10 UF</option>
+          <option value="12">12 UF</option>
         </select>
       </div>
 
       <div id="unitsList" class="units-editor">
-        <!-- Unidades generadas dinámicamente desde app.js (1 a 8 UF) -->
+        <!-- Las tarjetas de 1 a 12 UF se generan desde app.js según el pack elegido -->
       </div>
 
       <div class="actions-row">

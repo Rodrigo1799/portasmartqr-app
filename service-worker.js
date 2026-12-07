@@ -1,4 +1,4 @@
-const CACHE_NAME = "portasmartqr-v2";
+const CACHE_NAME = "portasmartqr-v3";
 const ASSETS_TO_CACHE = [
   "./",
   "./index.html",
@@ -6,7 +6,7 @@ const ASSETS_TO_CACHE = [
   "./app.js",
   "./manifest.webmanifest",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.jpg"
 ];
 
 self.addEventListener("install", (event) => {
@@ -41,7 +41,11 @@ self.addEventListener("fetch", (event) => {
         return cachedResponse;
       }
       return fetch(event.request).then((networkResponse) => {
-        if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== "basic") {
+        if (
+          !networkResponse ||
+          networkResponse.status !== 200 ||
+          networkResponse.type !== "basic"
+        ) {
           return networkResponse;
         }
         const clone = networkResponse.clone();
