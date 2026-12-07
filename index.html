@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a" />
   <title>PortaSmartQR — Packs 1 a 12 UF</title>
   <link rel="stylesheet" href="styles.css" />
-  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="manifest" href="./manifest.json" />
 </head>
 <body>
   <header class="topbar">
@@ -43,7 +43,7 @@
         <a
           id="salesWhatsAppLink"
           class="sales-channel-btn sales-wa"
-          href="[https://wa.me/5492615056592?text=Hola%20Rodrigo%2C%20quiero%20consultar%20por%20ventas%20y%20mantenimiento%20de%20PortaSmartQR](https://wa.me/5492615056592?text=Hola%20Rodrigo%2C%20quiero%20consultar%20por%20ventas%20y%20mantenimiento%20de%20PortaSmartQR)."
+          href="https://wa.me/5492615056592?text=Hola%20Rodrigo%2C%20quiero%20consultar%20por%20ventas%20y%20mantenimiento%20de%20PortaSmartQR."
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -148,7 +148,7 @@
       <div class="visitor-header">
         <span class="pill">Completá tus datos y tocá la unidad</span>
         <h2 id="visitorTitle">PortaSmartQR</h2>
-        <p class="muted">Aviso directo al celular por WhatsApp (sin conexión eléctrica).</p>
+        <p class="muted">Aviso directo por web (sin WhatsApp) o por WhatsApp (sin conexión eléctrica).</p>
       </div>
 
       <!-- FORMULARIO DATOS DEL VISITANTE -->
@@ -186,7 +186,27 @@
         </div>
       </div>
 
+      <!-- SELECTOR DE CANAL DE ENVÍO -->
+      <div id="channelSelectorBox" class="channel-selector" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:10px 0 12px; padding:8px 10px; border:1px solid rgba(128,128,128,0.3); border-radius:8px;">
+        <span style="font-weight:600; font-size:13px;">Enviar aviso por:</span>
+        <button type="button" id="channelWebBtn" style="padding:6px 10px; border-radius:6px; cursor:pointer;">Web (sin WhatsApp)</button>
+        <button type="button" id="channelWaBtn" style="padding:6px 10px; border-radius:6px; cursor:pointer;">WhatsApp</button>
+        <span id="webSendFeedback" style="font-size:12px; width:100%;"></span>
+      </div>
+
       <div id="visitor-units" class="visitor-grid"></div>
+
+      <!-- BANDEJA DE AVISOS RECIBIDOS EN LA APP -->
+      <section id="appInboxSection" class="app-inbox-section" style="margin-top:16px; padding:10px; border:1px solid rgba(128,128,128,0.3); border-radius:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+          <h3 style="margin:0; font-size:15px;">Avisos recibidos en la app</h3>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="testPushNotifBtn" style="padding:4px 8px; font-size:12px; cursor:pointer;">Probar notificación</button>
+            <button type="button" id="clearInboxBtn" style="padding:4px 8px; font-size:12px; cursor:pointer;">Limpiar</button>
+          </div>
+        </div>
+        <div id="appInboxList"></div>
+      </section>
     </section>
   </main>
 

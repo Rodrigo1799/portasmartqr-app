@@ -1,9 +1,19 @@
 (() => {
   const STORAGE_PREFIX = "portasmartqr_dir_v1_";
   const LOGS_STORAGE_PREFIX = "portasmartqr_logs_v1_";
+  const INBOX_STORAGE_PREFIX = "portasmartqr_inbox_v1_";
+  const DELETED_INBOX_PREFIX = "portasmartqr_deleted_inbox_v1_";
+  const LAST_SEEN_INBOX_PREFIX = "portasmartqr_last_inbox_id_v1_";
+  const CLOUD_TOPIC_STORAGE_PREFIX = "portasmartqr_cloud_topic_v1_";
+  const RATE_LIMIT_PREFIX = "portasmartqr_rate_limit_v1_";
+  const DEVICE_ID_KEY = "portasmartqr_device_id_v1";
   const MONTHLY_EXPORT_KEY_PREFIX = "portasmartqr_last_export_month_v1_";
   const THEME_STORAGE_KEY = "portasmartqr_theme_v1";
   const DEFAULT_DIR = "chuquisaca-8109";
+  const CLOUD_API_BASE = "https://ntfy.sh";
+
+  const MAX_CONSECUTIVE_RINGS = 3;
+  const RING_WINDOW_MS = 10 * 60 * 1000; // 10 minutos
 
   // Contraseña sin cambios tal cual solicitaste
   const ADMIN_PASSWORD = "changeme123";
@@ -14,12 +24,178 @@
   const MAX_UNITS = 12;
   const MAX_PHONES_PER_UNIT = 4;
 
-  function safeRun(fn) {
+  let selectedUnitId = null;
+  let selectedContactSlot = 1;
+
+  function safeRun(fn, onError = null) {
     try {
       return fn();
-    } catch (_) {
+    } catch (err) {
+      if (typeof onError === "function") {
+        onError(err);
+      }
       return undefined;
     }
+  }
+
+  function isAdminUnlocked() {
+    return Boolean(
+      safeRun(() => sessionStorage.getItem(ADMIN_AUTH_KEY) === "1")
+    );
+  }
+
+  function showFeedback(text) {
+    safeRun(() => {
+      const fb = document.getElementById("webSendFeedback");
+      if (fb) fb.textContent = text || "";
+      const st = document.getElementById("statusMsg");
+      if (st) st.textContent = text || "";
+    });
+  }
+
+  function getDeviceFingerprintKey() {
+    const existing = safeRun(() => localStorage.getItem(DEVICE_ID_KEY));
+    if (existing) return existing;
+
+    const raw = [
+      navigator.userAgent || "",
+      navigator.language || "",
+      screen.width || "",
+      screen.height || "",
+      Intl.DateTimeFormat().resolvedOptions().timeZone || ""
+    ].join("|");
+
+    let hash = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      hash = (hash * 31 + raw.charCodeAt(i)) >>> 0;
+    }
+    const generated = `dev-${hash.toString(16)}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`;
+    safeRun(() => localStorage.setItem(DEVICE_ID_KEY, generated));
+    return generated;
+  }
+
+  function checkAndRecordRingQuota(dirKey, senderKey) {
+    const cleanDir = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const key = `${RATE_LIMIT_PREFIX}${cleanDir}_${senderKey || "anon"}`;
+    const now = Date.now();
+    const raw = safeRun(() => localStorage.getItem(key));
+    const parsed = raw ? safeRun(() => JSON.parse(raw)) : [];
+    const recent = Array.isArray(parsed)
+      ? parsed.filter((ts) => typeof ts === "number" && now - ts < RING_WINDOW_MS)
+      : [];
+
+    if (recent.length >= MAX_CONSECUTIVE_RINGS) {
+      const oldest = recent[0];
+      const waitMin = Math.max(
+        1,
+        Math.ceil((RING_WINDOW_MS - (now - oldest)) / 60000)
+      );
+      return {
+        allowed: false,
+        waitMin,
+        count: recent.length
+      };
+    }
+
+    recent.push(now);
+    safeRun(() => localStorage.setItem(key, JSON.stringify(recent)));
+    return {
+      allowed: true,
+      waitMin: 0,
+      count: recent.length
+    };
+  }
+
+  function playDoorbellSound() {
+    safeRun(() => {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+
+      const playTone = (freq, startOffset, duration) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+
+        gain.gain.setValueAtTime(0.0001, now + startOffset);
+        gain.gain.exponentialRampToValueAtTime(0.18, now + startOffset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(
+          0.0001,
+          now + startOffset + duration
+        );
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + duration + 0.02);
+      };
+
+      playTone(784, 0, 0.22);
+      playTone(587.33, 0.22, 0.36);
+
+      setTimeout(() => {
+        ctx.close().catch(() => {});
+      }, 900);
+    });
+  }
+
+  function sendBrowserSystemNotification(title, body) {
+    safeRun(() => {
+      if (typeof Notification !== "function") {
+        showFeedback("Este navegador no soporta notificaciones del sistema.");
+        return;
+      }
+
+      if (Notification.permission === "granted") {
+        new Notification(title, {
+          body,
+          silent: false
+        });
+      } else if (Notification.permission === "default") {
+        Notification.requestPermission()
+          .then((perm) => {
+            if (perm === "granted") {
+              new Notification(title, { body, silent: false });
+            } else {
+              showFeedback("Notificaciones bloqueadas en el navegador.");
+            }
+          })
+          .catch(() => {});
+      } else {
+        showFeedback(
+          "Notificaciones desactivadas en el navegador: habilitalas en Ajustes del sitio."
+        );
+      }
+    });
+  }
+
+  function triggerIncomingAlert(message) {
+    playDoorbellSound();
+    showFeedback(
+      `🔔 Nuevo aviso para ${message.unitName}: ${message.visitorName} (${message.visitorType})`
+    );
+    sendBrowserSystemNotification(
+      `Timbre PortaSmartQR · ${message.unitName}`,
+      `${message.visitorName} (${message.visitorType}) — ${
+        message.contactName || ""
+      }`
+    );
+  }
+
+  function requestNotificationPermissionIfNeeded() {
+    safeRun(() => {
+      if (
+        typeof Notification === "function" &&
+        Notification.permission === "default"
+      ) {
+        Notification.requestPermission().catch(() => {});
+      }
+    });
   }
 
   function sanitizePhone(phone) {
@@ -32,6 +208,33 @@
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/g, "-")
       .replace(/^-+|-+$/g, "");
+  }
+
+  function sanitizeCloudTopic(raw, dirKey) {
+    const clean = String(raw || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return clean || `portasmartqr-${sanitizeDirKey(dirKey) || DEFAULT_DIR}`;
+  }
+
+  function getCloudTopic(dirKey) {
+    const cleanDir = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const saved = safeRun(() =>
+      localStorage.getItem(CLOUD_TOPIC_STORAGE_PREFIX + cleanDir)
+    );
+    return sanitizeCloudTopic(saved, cleanDir);
+  }
+
+  function setCloudTopic(dirKey, topic) {
+    const cleanDir = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const nextTopic = sanitizeCloudTopic(topic, cleanDir);
+    safeRun(() => {
+      localStorage.setItem(CLOUD_TOPIC_STORAGE_PREFIX + cleanDir, nextTopic);
+    });
+    syncCloudTopicUI();
+    return nextTopic;
   }
 
   function cloneData(obj) {
@@ -281,7 +484,6 @@
     return normalized;
   }
 
-  // --- GESTIÓN DE REGISTRO DE VISITANTES (LOGS) Y DESCARGA MENSUAL ---
   function loadLogs(dirKey) {
     const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
     const saved = safeRun(() =>
@@ -315,6 +517,230 @@
     renderAdminLogs();
   }
 
+  function loadDeletedInboxIds(dirKey) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const saved = safeRun(() =>
+      localStorage.getItem(DELETED_INBOX_PREFIX + cleanKey)
+    );
+    const parsed = saved ? safeRun(() => JSON.parse(saved)) : [];
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)) : [];
+  }
+
+  function addDeletedInboxIds(dirKey, ids) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const current = new Set(loadDeletedInboxIds(cleanKey));
+    (Array.isArray(ids) ? ids : [ids]).forEach((id) => {
+      if (id !== undefined && id !== null) {
+        current.add(String(id));
+      }
+    });
+    const list = Array.from(current).slice(-500);
+    safeRun(() => {
+      localStorage.setItem(
+        DELETED_INBOX_PREFIX + cleanKey,
+        JSON.stringify(list)
+      );
+    });
+  }
+
+  function isInboxMessageDeleted(dirKey, id) {
+    return loadDeletedInboxIds(dirKey).includes(String(id));
+  }
+
+  function loadAppInbox(dirKey) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const deletedSet = new Set(loadDeletedInboxIds(cleanKey));
+    const saved = safeRun(() =>
+      localStorage.getItem(INBOX_STORAGE_PREFIX + cleanKey)
+    );
+    if (!saved) return [];
+    const parsed = safeRun(() => JSON.parse(saved));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && !deletedSet.has(String(item.id)));
+  }
+
+  function getLastSeenInboxId(dirKey) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    return Number(
+      safeRun(() => localStorage.getItem(LAST_SEEN_INBOX_PREFIX + cleanKey)) || 0
+    );
+  }
+
+  function setLastSeenInboxId(dirKey, id) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    safeRun(() => {
+      localStorage.setItem(LAST_SEEN_INBOX_PREFIX + cleanKey, String(id || 0));
+    });
+  }
+
+  function checkNewInboxAlerts(dirKey, shouldAlert = true) {
+    const items = loadAppInbox(dirKey);
+    if (!items.length) return;
+
+    const latestId = Math.max(...items.map((i) => Number(i.id || 0)));
+    const lastSeen = getLastSeenInboxId(dirKey);
+
+    if (latestId > lastSeen) {
+      setLastSeenInboxId(dirKey, latestId);
+      if (shouldAlert) {
+        const newest =
+          items.find((i) => Number(i.id || 0) === latestId) || items[0];
+        triggerIncomingAlert(newest);
+      }
+    }
+  }
+
+  function saveAppInboxMessage(dirKey, message, alertNow = true) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    if (isInboxMessageDeleted(cleanKey, message.id)) {
+      return null;
+    }
+
+    const items = loadAppInbox(cleanKey);
+    if (items.some((i) => String(i.id) === String(message.id))) {
+      return message;
+    }
+
+    items.unshift(message);
+    const trimmed = items.slice(0, 200);
+    safeRun(
+      () => {
+        localStorage.setItem(
+          INBOX_STORAGE_PREFIX + cleanKey,
+          JSON.stringify(trimmed)
+        );
+      },
+      (err) => showFeedback(`Error guardando aviso: ${err.message}`)
+    );
+    renderAppInbox();
+    if (alertNow) {
+      checkNewInboxAlerts(cleanKey, true);
+    }
+    return message;
+  }
+
+  async function publishMessageToCloud(dirKey, message) {
+    const topic = getCloudTopic(dirKey);
+    const headers = {
+      "Content-Type": "application/json; charset=utf-8",
+      Title: `PortaSmartQR · ${message.unitName}`,
+      Tags: "bell,door",
+      Priority: "high"
+    };
+
+    if (state && state.reportEmail && state.reportEmail.includes("@")) {
+      headers.Email = state.reportEmail.trim();
+    }
+
+    const response = await fetch(
+      `${CLOUD_API_BASE}/${encodeURIComponent(topic)}`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(message)
+      }
+    );
+    if (!response.ok) {
+      throw new Error(`Nube respondió ${response.status}`);
+    }
+  }
+
+  async function pullMessagesFromCloud(dirKey) {
+    const cleanDir = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const topic = getCloudTopic(cleanDir);
+    try {
+      const url = `${CLOUD_API_BASE}/${encodeURIComponent(
+        topic
+      )}/json?poll=1&since=5m`;
+      const res = await fetch(url, { cache: "no-store" });
+      if (!res.ok) return;
+      const rawText = await res.text();
+      if (!rawText.trim()) return;
+
+      const lines = rawText
+        .trim()
+        .split("\n")
+        .map((l) => safeRun(() => JSON.parse(l)))
+        .filter((obj) => obj && obj.event === "message" && obj.message);
+
+      let addedAny = false;
+      for (const line of lines) {
+        const parsedMsg = safeRun(() => JSON.parse(line.message));
+        if (
+          parsedMsg &&
+          parsedMsg.id &&
+          !isInboxMessageDeleted(cleanDir, parsedMsg.id)
+        ) {
+          const exists = loadAppInbox(cleanDir).some(
+            (i) => String(i.id) === String(parsedMsg.id)
+          );
+          if (!exists) {
+            saveAppInboxMessage(cleanDir, { ...parsedMsg, read: false }, false);
+            addedAny = true;
+          }
+        }
+      }
+
+      if (addedAny) {
+        checkNewInboxAlerts(cleanDir, true);
+      }
+    } catch (_) {
+      // Silencioso en polling periódico
+    }
+  }
+
+  function markInboxMessageRead(dirKey, id) {
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const items = loadAppInbox(cleanKey).map((item) =>
+      String(item.id) === String(id) ? { ...item, read: true } : item
+    );
+    safeRun(() => {
+      localStorage.setItem(
+        INBOX_STORAGE_PREFIX + cleanKey,
+        JSON.stringify(items)
+      );
+    });
+    renderAppInbox();
+  }
+
+  function deleteSingleInboxMessageByAdmin(dirKey, id) {
+    if (!isAdminUnlocked()) {
+      showFeedback("Solo el Modo Admin puede borrar mensajes definitivamente.");
+      return;
+    }
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    addDeletedInboxIds(cleanKey, [id]);
+    const remaining = loadAppInbox(cleanKey).filter(
+      (item) => String(item.id) !== String(id)
+    );
+    safeRun(() => {
+      localStorage.setItem(
+        INBOX_STORAGE_PREFIX + cleanKey,
+        JSON.stringify(remaining)
+      );
+    });
+    renderAppInbox();
+    showFeedback("Mensaje eliminado definitivamente en Modo Admin.");
+  }
+
+  function clearAppInbox(dirKey) {
+    if (!isAdminUnlocked()) {
+      showFeedback("Solo el Modo Admin puede vaciar o borrar mensajes.");
+      return;
+    }
+    const cleanKey = sanitizeDirKey(dirKey) || DEFAULT_DIR;
+    const currentItems = loadAppInbox(cleanKey);
+    addDeletedInboxIds(
+      cleanKey,
+      currentItems.map((i) => i.id)
+    );
+    safeRun(() => {
+      localStorage.setItem(INBOX_STORAGE_PREFIX + cleanKey, JSON.stringify([]));
+    });
+    renderAppInbox();
+    showFeedback("Mensajes borrados definitivamente.");
+  }
+
   function getCurrentMonthKey(dateObj = new Date()) {
     const y = dateObj.getFullYear();
     const m = String(dateObj.getMonth() + 1).padStart(2, "0");
@@ -330,6 +756,7 @@
     const headers = [
       "Fecha",
       "Hora",
+      "Canal",
       "Persona que toco timbre",
       "Motivo",
       "Empresa",
@@ -340,6 +767,7 @@
     const rows = logs.map((log) => [
       escapeCsvCell(log.date),
       escapeCsvCell(log.time),
+      escapeCsvCell(log.channel || "web"),
       escapeCsvCell(log.visitorName),
       escapeCsvCell(log.visitorType),
       escapeCsvCell(log.visitorCompany || "-"),
@@ -355,12 +783,7 @@
     );
   }
 
-  function triggerMonthlyDownloadAndMail(
-    dirKey,
-    logsToExport,
-    monthLabel,
-    openMailClient = true
-  ) {
+  function triggerMonthlyDownload(dirKey, logsToExport, monthLabel) {
     if (!Array.isArray(logsToExport) || logsToExport.length === 0) return false;
 
     const csvContent = buildLogsCsv(logsToExport);
@@ -378,37 +801,6 @@
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-
-    if (openMailClient && state.reportEmail) {
-      const lines = logsToExport.slice(0, 45).map((l) => {
-        const companyPart = l.visitorCompany ? ` (${l.visitorCompany})` : "";
-        return `- ${l.date} ${l.time} hs | ${l.visitorName}${companyPart} -> ${l.unitName} [${l.visitorType}]`;
-      });
-
-      const extraNote =
-        logsToExport.length > 45
-          ? `\n... y ${logsToExport.length - 45} registros más en el archivo CSV descargado.`
-          : "";
-
-      const subject = `Registro mensual de timbres (${monthLabel}) - ${state.placeName}`;
-      const body =
-        `Hola,\n\n` +
-        `Se adjunta/descargó automáticamente el registro mensual de timbres de ${state.placeName} correspondiente a ${monthLabel}.\n` +
-        `Total de toques registrados: ${logsToExport.length}\n\n` +
-        `Detalle (Fecha · Hora · Persona · Destino):\n` +
-        `${lines.join("\n")}${extraNote}\n\n` +
-        `(Nota: El archivo .csv completo se descargó en tu dispositivo por si querés adjuntarlo).\n` +
-        `PortaSmartQR`;
-
-      const mailtoUrl = `mailto:${encodeURIComponent(
-        state.reportEmail
-      )}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
-        body
-      )}`;
-      setTimeout(() => {
-        window.location.href = mailtoUrl;
-      }, 450);
-    }
 
     return true;
   }
@@ -428,19 +820,14 @@
       }
 
       if (lastExportedMonth !== currentMonth) {
-        const exported = triggerMonthlyDownloadAndMail(
+        const exported = triggerMonthlyDownload(
           dirKey,
           logs,
-          lastExportedMonth,
-          Boolean(state.reportEmail)
+          lastExportedMonth
         );
         if (exported) {
           localStorage.setItem(storageKey, currentMonth);
-          setStatusMessage(
-            `Reporte mensual (${lastExportedMonth}) descargado${
-              state.reportEmail ? ` y preparado para ${state.reportEmail}` : ""
-            }.`
-          );
+          showFeedback(`Reporte mensual (${lastExportedMonth}) descargado en CSV.`);
         }
       }
     });
@@ -485,7 +872,7 @@
     return base;
   }
 
-  function buildWhatsAppMessage(
+  function buildVisitorMessageText(
     unit,
     placeName,
     coords = null,
@@ -530,7 +917,7 @@
     contact = null
   ) {
     const cleanPhone = sanitizePhone(phone);
-    const text = buildWhatsAppMessage(
+    const text = buildVisitorMessageText(
       unit,
       placeName,
       coords,
@@ -540,7 +927,7 @@
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(text)}`;
   }
 
-  function getCurrentCoords(timeoutMs = 2500) {
+  function getCurrentCoords(timeoutMs = 1500) {
     return new Promise((resolve) => {
       if (
         !navigator.geolocation ||
@@ -575,9 +962,9 @@
           resolve(null);
         },
         {
-          enableHighAccuracy: true,
+          enableHighAccuracy: false,
           timeout: timeoutMs,
-          maximumAge: 10000
+          maximumAge: 15000
         }
       );
     });
@@ -586,12 +973,199 @@
   let currentDir = getCurrentDir();
   let state = loadConfig(currentDir);
 
-  function setStatusMessage(msg) {
+  function syncCloudTopicUI() {
     safeRun(() => {
-      const statusEl = document.getElementById("statusMsg");
-      if (statusEl) {
-        statusEl.textContent = msg || "";
+      const inboxSection = document.getElementById("appInboxSection");
+      if (!inboxSection) return;
+
+      const clearBtn = document.getElementById("clearInboxBtn");
+      if (clearBtn) {
+        clearBtn.style.display = isAdminUnlocked() ? "" : "none";
       }
+
+      let topicBar = document.getElementById("cloudTopicBar");
+      if (!topicBar) {
+        topicBar = document.createElement("div");
+        topicBar.id = "cloudTopicBar";
+        topicBar.style.display = "flex";
+        topicBar.style.flexWrap = "wrap";
+        topicBar.style.gap = "6px";
+        topicBar.style.alignItems = "center";
+        topicBar.style.marginBottom = "8px";
+        topicBar.style.fontSize = "12px";
+
+        const lbl = document.createElement("label");
+        lbl.htmlFor = "cloudTopicInput";
+        lbl.textContent = "Canal nube (ntfy):";
+        lbl.style.fontWeight = "600";
+
+        const inp = document.createElement("input");
+        inp.id = "cloudTopicInput";
+        inp.type = "text";
+        inp.style.flex = "1";
+        inp.style.minWidth = "140px";
+        inp.style.padding = "4px 6px";
+
+        const syncBtn = document.createElement("button");
+        syncBtn.id = "cloudSyncNowBtn";
+        syncBtn.type = "button";
+        syncBtn.textContent = "Guardar y revisar nube";
+        syncBtn.style.padding = "4px 8px";
+        syncBtn.style.cursor = "pointer";
+
+        const testNotifBtn = document.createElement("button");
+        testNotifBtn.id = "testPushNotifBtn";
+        testNotifBtn.type = "button";
+        testNotifBtn.textContent = "Probar notificación";
+        testNotifBtn.style.padding = "4px 8px";
+        testNotifBtn.style.cursor = "pointer";
+
+        inp.addEventListener("change", () => {
+          setCloudTopic(currentDir, inp.value);
+          pullMessagesFromCloud(currentDir);
+        });
+
+        syncBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          setCloudTopic(currentDir, inp.value);
+          pullMessagesFromCloud(currentDir);
+          showFeedback(`Canal nube actualizado: ${getCloudTopic(currentDir)}`);
+        });
+
+        testNotifBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          playDoorbellSound();
+          sendBrowserSystemNotification(
+            "Prueba PortaSmartQR",
+            `Canal activo: ${getCloudTopic(currentDir)}`
+          );
+        });
+
+        topicBar.appendChild(lbl);
+        topicBar.appendChild(inp);
+        topicBar.appendChild(syncBtn);
+        topicBar.appendChild(testNotifBtn);
+
+        const listEl = document.getElementById("appInboxList");
+        if (listEl && listEl.parentNode === inboxSection) {
+          inboxSection.insertBefore(topicBar, listEl);
+        } else {
+          inboxSection.appendChild(topicBar);
+        }
+      }
+
+      const inp = document.getElementById("cloudTopicInput");
+      if (inp) {
+        inp.value = getCloudTopic(currentDir);
+      }
+    });
+  }
+
+  function renderAppInbox() {
+    safeRun(() => {
+      syncCloudTopicUI();
+      const listEl = document.getElementById("appInboxList");
+      if (!listEl) return;
+
+      const items = loadAppInbox(currentDir);
+      const adminActive = isAdminUnlocked();
+      listEl.innerHTML = "";
+
+      if (items.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent =
+          "No hay avisos recibidos todavía (visitantes, carteros, entregas).";
+        listEl.appendChild(empty);
+        return;
+      }
+
+      items.forEach((item, index) => {
+        const card = document.createElement("div");
+        card.style.padding = "8px";
+        card.style.marginBottom = "8px";
+        card.style.borderRadius = "8px";
+        card.style.border =
+          !item.read && index === 0
+            ? "1px solid rgba(56,189,248,0.75)"
+            : "1px solid rgba(128,128,128,0.25)";
+        card.style.opacity = item.read ? "0.72" : "1";
+
+        const top = document.createElement("div");
+        top.style.display = "flex";
+        top.style.justifyContent = "space-between";
+        top.style.gap = "8px";
+
+        const title = document.createElement("strong");
+        const phoneText = item.phone ? ` · Tel: ${item.phone}` : "";
+        const badgeText = !item.read ? "🔔 Nuevo · " : "";
+        title.textContent = `${badgeText}${item.unitName} — ${
+          item.contactName || "Contacto"
+        }${phoneText}`;
+
+        const time = document.createElement("span");
+        time.textContent = `${item.date} ${item.time}`;
+        time.style.fontSize = "12px";
+
+        top.appendChild(title);
+        top.appendChild(time);
+
+        const body = document.createElement("div");
+        body.style.fontSize = "13px";
+        body.style.marginTop = "4px";
+        body.textContent = item.messageText;
+
+        const actions = document.createElement("div");
+        actions.style.marginTop = "6px";
+        actions.style.display = "flex";
+        actions.style.flexWrap = "wrap";
+        actions.style.gap = "8px";
+
+        const readBtn = document.createElement("button");
+        readBtn.type = "button";
+        readBtn.textContent = item.read ? "Leído" : "Marcar leído";
+        readBtn.disabled = Boolean(item.read);
+        readBtn.style.fontSize = "12px";
+        readBtn.style.padding = "3px 8px";
+        readBtn.style.cursor = item.read ? "default" : "pointer";
+        readBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          markInboxMessageRead(currentDir, item.id);
+        });
+
+        const ringBtn = document.createElement("button");
+        ringBtn.type = "button";
+        ringBtn.textContent = "🔔 Sonar timbre";
+        ringBtn.style.fontSize = "12px";
+        ringBtn.style.padding = "3px 8px";
+        ringBtn.style.cursor = "pointer";
+        ringBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          playDoorbellSound();
+        });
+
+        actions.appendChild(readBtn);
+        actions.appendChild(ringBtn);
+
+        if (adminActive) {
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.textContent = "Borrar definitivo";
+          delBtn.style.fontSize = "12px";
+          delBtn.style.padding = "3px 8px";
+          delBtn.style.cursor = "pointer";
+          delBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            deleteSingleInboxMessageByAdmin(currentDir, item.id);
+          });
+          actions.appendChild(delBtn);
+        }
+
+        card.appendChild(top);
+        card.appendChild(body);
+        card.appendChild(actions);
+        listEl.appendChild(card);
+      });
     });
   }
 
@@ -781,7 +1355,8 @@
 
         const when = document.createElement("span");
         when.className = "log-time";
-        when.textContent = `${log.date} · ${log.time} hs`;
+        const canalTag = `[${(log.channel || "web").toUpperCase()}] `;
+        when.textContent = `${canalTag}${log.date} · ${log.time} hs`;
 
         top.appendChild(who);
         top.appendChild(when);
@@ -853,6 +1428,7 @@
 
       applyPackVisibility();
       renderAdminLogs();
+      renderAppInbox();
     });
   }
 
@@ -963,16 +1539,18 @@
 
         fillEditorForm();
         renderVisitorView();
+        renderAppInbox();
         return state;
       }) || state
     );
   }
 
-  function registerRingEvent(unit, visitorData, contact = null) {
+  function registerRingEvent(unit, visitorData, contact = null, channel = "web") {
     const now = new Date();
     const { date, time } = formatDateTime(now);
     saveLogEntry(currentDir, {
       id: now.getTime(),
+      channel,
       unitId: unit.id,
       unitName: unit.name,
       familyName: unit.featuresEnabled ? unit.familyName || "" : "",
@@ -988,52 +1566,89 @@
     });
   }
 
-  function createContactButton(unit, contact, visitorDataBase) {
-    const cleanPhone = sanitizePhone(contact.phone);
-    const labelName =
-      contact.name && contact.name.trim()
-        ? contact.name.trim()
-        : `Teléfono ${contact.slot}`;
+  async function sendNoticeForUnit(unit, contact, mode) {
+    requestNotificationPermissionIfNeeded();
+    const visitorData = getVisitorFormData();
+    const senderKey = `${getDeviceFingerprintKey()}_${(
+      visitorData.visitorName || "anon"
+    ).toLowerCase()}`;
 
-    if (!cleanPhone || contact.enabled === false) {
-      return null;
+    const quota = checkAndRecordRingQuota(currentDir, senderKey);
+    if (!quota.allowed) {
+      showFeedback(
+        `Límite alcanzado: máximo ${MAX_CONSECUTIVE_RINGS} timbres seguidos. Esperá ${quota.waitMin} min.`
+      );
+      return;
     }
 
-    const link = document.createElement("a");
-    link.className = "bell-btn";
-    link.href = buildWhatsAppUrl(
-      cleanPhone,
-      state.placeName,
+    const cleanPhone = contact ? sanitizePhone(contact.phone) : "";
+    const labelName =
+      contact && contact.name && contact.name.trim()
+        ? contact.name.trim()
+        : `Teléfono ${contact ? contact.slot : 1}`;
+
+    const sendWeb = mode === "web" || mode === "both";
+    const sendWa = mode === "whatsapp" || mode === "both";
+
+    if (sendWa && !cleanPhone) {
+      showFeedback(
+        `La unidad ${formatUnitLabel(
+          unit,
+          false
+        )} no tiene número cargado para WhatsApp.`
+      );
+      if (!sendWeb) return;
+    }
+
+    registerRingEvent(unit, visitorData, contact, mode);
+    showFeedback("Enviando aviso...");
+    const coords = await getCurrentCoords(1500);
+
+    const messageText = buildVisitorMessageText(
       unit,
-      null,
-      visitorDataBase,
+      state.placeName,
+      coords,
+      visitorData,
       contact
     );
 
-    const mainTitle = document.createElement("div");
-    mainTitle.textContent = formatUnitLabel(unit, true);
-    link.appendChild(mainTitle);
+    if (sendWeb) {
+      const now = new Date();
+      const { date, time } = formatDateTime(now);
+      const msgObj = {
+        id: now.getTime(),
+        date,
+        time,
+        unitName: formatUnitLabel(unit, true),
+        contactName: labelName,
+        phone: cleanPhone,
+        visitorName: visitorData.visitorName,
+        visitorType: visitorData.visitorType,
+        messageText,
+        read: false
+      };
 
-    const sub = document.createElement("span");
-    sub.textContent = `${labelName} · Avisar llegada y ubicación`;
-    link.appendChild(sub);
+      saveAppInboxMessage(currentDir, msgObj, true);
 
-    let isSending = false;
+      try {
+        await publishMessageToCloud(currentDir, msgObj);
+        showFeedback(
+          `🔔 Enviado vía Web/Nube (${quota.count}/${MAX_CONSECUTIVE_RINGS}) a ${formatUnitLabel(
+            unit,
+            false
+          )} (${labelName}).`
+        );
+      } catch (_) {
+        showFeedback(
+          `🔔 Guardado en bandeja local y sonó el timbre para ${formatUnitLabel(
+            unit,
+            false
+          )}.`
+        );
+      }
+    }
 
-    link.addEventListener("click", async (event) => {
-      event.preventDefault();
-      if (isSending) return;
-      isSending = true;
-
-      const visitorData = getVisitorFormData();
-      registerRingEvent(unit, visitorData, contact);
-
-      const originalSub = sub.textContent;
-      sub.textContent = "Obteniendo ubicación...";
-      const coords = await getCurrentCoords(2500);
-      sub.textContent = originalSub;
-      isSending = false;
-
+    if (sendWa && cleanPhone) {
       const finalUrl = buildWhatsAppUrl(
         cleanPhone,
         state.placeName,
@@ -1042,15 +1657,181 @@
         visitorData,
         contact
       );
+      if (sendWeb) {
+        window.open(finalUrl, "_blank", "noopener,noreferrer");
+      } else {
+        window.location.href = finalUrl;
+      }
+    }
+  }
 
-      window.location.href = finalUrl;
+  function renderSelectedUnitDecisionPanel(visibleUnits) {
+    safeRun(() => {
+      const visitorUnits = document.getElementById("visitor-units");
+      if (!visitorUnits || !visitorUnits.parentNode) return;
+
+      let panel = document.getElementById("unitDecisionPanel");
+      if (!panel) {
+        panel = document.createElement("div");
+        panel.id = "unitDecisionPanel";
+        panel.style.marginTop = "12px";
+        panel.style.padding = "12px";
+        panel.style.borderRadius = "10px";
+        panel.style.border = "1px solid rgba(56,189,248,0.5)";
+        visitorUnits.parentNode.insertBefore(panel, visitorUnits.nextSibling);
+      }
+
+      const unit = visibleUnits.find(
+        (u) => Number(u.id) === Number(selectedUnitId)
+      );
+      if (!unit) {
+        panel.classList.add("hidden");
+        panel.innerHTML = "";
+        return;
+      }
+
+      panel.classList.remove("hidden");
+      panel.innerHTML = "";
+
+      const contacts =
+        unit.featuresEnabled === false
+          ? (unit.contacts || []).slice(0, 1)
+          : unit.contacts || [];
+      const activeContacts = contacts.filter(
+        (c) => c.enabled !== false && (c.name || sanitizePhone(c.phone))
+      );
+
+      const chosenContact =
+        activeContacts.find(
+          (c) => Number(c.slot) === Number(selectedContactSlot)
+        ) ||
+        activeContacts[0] ||
+        null;
+
+      const header = document.createElement("div");
+      header.style.display = "flex";
+      header.style.justifyContent = "space-between";
+      header.style.alignItems = "center";
+      header.style.marginBottom = "8px";
+
+      const title = document.createElement("strong");
+      title.textContent = `Unidad seleccionada: ${formatUnitLabel(unit, true)}`;
+
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.textContent = "Cerrar";
+      closeBtn.style.padding = "4px 8px";
+      closeBtn.style.cursor = "pointer";
+      closeBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        selectedUnitId = null;
+        renderSelectedUnitDecisionPanel(visibleUnits);
+      });
+
+      header.appendChild(title);
+      header.appendChild(closeBtn);
+      panel.appendChild(header);
+
+      if (activeContacts.length > 0) {
+        const contactLbl = document.createElement("div");
+        contactLbl.textContent = "Elegí contacto y número:";
+        contactLbl.style.fontSize = "12px";
+        contactLbl.style.marginBottom = "6px";
+        panel.appendChild(contactLbl);
+
+        const contactList = document.createElement("div");
+        contactList.style.display = "flex";
+        contactList.style.flexDirection = "column";
+        contactList.style.gap = "6px";
+        contactList.style.marginBottom = "10px";
+
+        activeContacts.forEach((c) => {
+          const isSelected =
+            chosenContact && Number(c.slot) === Number(chosenContact.slot);
+          const rowBtn = document.createElement("button");
+          rowBtn.type = "button";
+          const cName =
+            c.name && c.name.trim() ? c.name.trim() : `Teléfono ${c.slot}`;
+          const cPhone = sanitizePhone(c.phone) || "Sin número";
+          rowBtn.textContent = `${isSelected ? "✓ " : ""}${cName} · ${cPhone}`;
+          rowBtn.style.textAlign = "left";
+          rowBtn.style.padding = "8px 10px";
+          rowBtn.style.borderRadius = "8px";
+          rowBtn.style.cursor = "pointer";
+          rowBtn.style.fontWeight = isSelected ? "700" : "400";
+
+          rowBtn.addEventListener("click", (e) => {
+            e.preventDefault();
+            selectedContactSlot = c.slot;
+            renderSelectedUnitDecisionPanel(visibleUnits);
+          });
+
+          contactList.appendChild(rowBtn);
+        });
+
+        panel.appendChild(contactList);
+      } else {
+        const noNum = document.createElement("p");
+        noNum.className = "muted";
+        noNum.textContent = "Esta unidad no tiene contactos ni números cargados.";
+        panel.appendChild(noNum);
+      }
+
+      const channelRow = document.createElement("div");
+      channelRow.style.display = "flex";
+      channelRow.style.flexWrap = "wrap";
+      channelRow.style.gap = "8px";
+
+      const btnWeb = document.createElement("button");
+      btnWeb.type = "button";
+      btnWeb.textContent = "Vía Web (sin WhatsApp)";
+      btnWeb.style.padding = "8px 12px";
+      btnWeb.style.borderRadius = "8px";
+      btnWeb.style.cursor = "pointer";
+      btnWeb.addEventListener("click", (e) => {
+        e.preventDefault();
+        sendNoticeForUnit(unit, chosenContact, "web");
+      });
+
+      const btnWa = document.createElement("button");
+      btnWa.type = "button";
+      btnWa.textContent = "Vía WhatsApp";
+      btnWa.style.padding = "8px 12px";
+      btnWa.style.borderRadius = "8px";
+      btnWa.style.cursor = "pointer";
+      btnWa.addEventListener("click", (e) => {
+        e.preventDefault();
+        sendNoticeForUnit(unit, chosenContact, "whatsapp");
+      });
+
+      const btnBoth = document.createElement("button");
+      btnBoth.type = "button";
+      btnBoth.textContent = "Vía Web + WhatsApp";
+      btnBoth.style.padding = "8px 12px";
+      btnBoth.style.borderRadius = "8px";
+      btnBoth.style.cursor = "pointer";
+      btnBoth.addEventListener("click", (e) => {
+        e.preventDefault();
+        sendNoticeForUnit(unit, chosenContact, "both");
+      });
+
+      channelRow.appendChild(btnWeb);
+      channelRow.appendChild(btnWa);
+      channelRow.appendChild(btnBoth);
+      panel.appendChild(channelRow);
+
+      const feedback = document.createElement("div");
+      feedback.id = "webSendFeedback";
+      feedback.style.marginTop = "8px";
+      feedback.style.fontSize = "12px";
+      panel.appendChild(feedback);
     });
-
-    return link;
   }
 
   function renderVisitorView() {
     safeRun(() => {
+      renderAppInbox();
+
       const visitorTitle = document.getElementById("visitorTitle");
       const visitorContainer = document.getElementById("visitor-units");
 
@@ -1071,33 +1852,38 @@
         emptyMsg.className = "muted";
         emptyMsg.textContent = "No hay unidades habilitadas en este momento.";
         visitorContainer.appendChild(emptyMsg);
+        renderSelectedUnitDecisionPanel([]);
         return;
       }
 
       visibleUnits.forEach((unit) => {
-        const contactsToRender =
-          unit.featuresEnabled === false
-            ? (unit.contacts || []).slice(0, 1)
-            : unit.contacts || [];
-
-        const buttons = contactsToRender
-          .map((c) => createContactButton(unit, c, null))
-          .filter(Boolean);
-
-        if (buttons.length > 0) {
-          buttons.forEach((btn) => visitorContainer.appendChild(btn));
-        } else {
-          const disabledBtn = document.createElement("div");
-          disabledBtn.className = "bell-btn";
-          disabledBtn.textContent = formatUnitLabel(unit, true);
-
-          const sub = document.createElement("span");
-          sub.textContent = "Sin número asignado";
-          disabledBtn.appendChild(sub);
-
-          visitorContainer.appendChild(disabledBtn);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bell-btn";
+        const isCurrent = Number(selectedUnitId) === Number(unit.id);
+        if (isCurrent) {
+          btn.classList.add("active");
         }
+
+        const mainTitle = document.createElement("div");
+        mainTitle.textContent = formatUnitLabel(unit, true);
+        btn.appendChild(mainTitle);
+
+        const sub = document.createElement("span");
+        sub.textContent = "Tocar unidad para elegir envío";
+        btn.appendChild(sub);
+
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          selectedUnitId = unit.id;
+          selectedContactSlot = 1;
+          renderVisitorView();
+        });
+
+        visitorContainer.appendChild(btn);
       });
+
+      renderSelectedUnitDecisionPanel(visibleUnits);
     });
   }
 
@@ -1150,15 +1936,13 @@
       return true;
     }
 
-    setStatusMessage("Contraseña incorrecta.");
+    showFeedback("Contraseña incorrecta.");
     safeRun(() => window.alert("Contraseña incorrecta."));
     return false;
   }
 
-  function openAdminMode(forcePrompt = true) {
-    const unlocked = Boolean(
-      safeRun(() => sessionStorage.getItem(ADMIN_AUTH_KEY) === "1")
-    );
+  function openAdminMode(forcePrompt = false) {
+    const unlocked = isAdminUnlocked();
 
     if (!unlocked || forcePrompt) {
       const ok = requestAdminPassword();
@@ -1194,7 +1978,7 @@
 
       btn.addEventListener("click", (event) => {
         event.preventDefault();
-        openAdminMode(true);
+        openAdminMode(false);
       });
 
       document.body.appendChild(btn);
@@ -1218,6 +2002,24 @@
 
   function bindEvents() {
     safeRun(() => {
+      const clearInboxBtn = document.getElementById("clearInboxBtn");
+      if (clearInboxBtn) {
+        clearInboxBtn.addEventListener("click", (event) => {
+          event.preventDefault();
+          if (!isAdminUnlocked()) {
+            showFeedback("Solo el Modo Admin puede vaciar los mensajes.");
+            return;
+          }
+          if (
+            window.confirm(
+              "¿Seguro que querés borrar definitivamente todos los mensajes recibidos (incluidos los no leídos)?"
+            )
+          ) {
+            clearAppInbox(currentDir);
+          }
+        });
+      }
+
       const codeInput = document.getElementById("placeCode");
       if (codeInput) {
         codeInput.addEventListener("change", () => {
@@ -1225,9 +2027,12 @@
           if (nextDir !== currentDir) {
             currentDir = nextDir;
             state = loadConfig(currentDir);
+            selectedUnitId = null;
             fillEditorForm();
             renderVisitorView();
-            setStatusMessage(`Cargada dirección: ${currentDir}`);
+            renderAppInbox();
+            pullMessagesFromCloud(currentDir);
+            showFeedback(`Cargada dirección: ${currentDir}`);
           }
         });
       }
@@ -1235,7 +2040,8 @@
       const packSelect = document.getElementById("packSelect");
       if (packSelect) {
         packSelect.addEventListener("change", () => {
-          readEditorForm();
+          state.pack = clampPack(packSelect.value, state.pack);
+          applyPackVisibility();
         });
       }
 
@@ -1244,7 +2050,7 @@
         saveBtn.addEventListener("click", (event) => {
           event.preventDefault();
           readEditorForm();
-          setStatusMessage(
+          showFeedback(
             `Guardado para ${currentDir}: ${state.placeName} (${state.pack} UF).`
           );
         });
@@ -1257,21 +2063,12 @@
           readEditorForm();
           const logs = loadLogs(currentDir);
           if (logs.length === 0) {
-            setStatusMessage("No hay registros de timbre para exportar todavía.");
+            showFeedback("No hay registros de timbre para exportar todavía.");
             return;
           }
           const monthLabel = getCurrentMonthKey(new Date());
-          triggerMonthlyDownloadAndMail(
-            currentDir,
-            logs,
-            monthLabel,
-            Boolean(state.reportEmail)
-          );
-          setStatusMessage(
-            state.reportEmail
-              ? `Archivo CSV descargado y correo preparado para ${state.reportEmail}.`
-              : "Archivo CSV descargado. Ingresá un correo arriba si querés enviarlo por mail."
-          );
+          triggerMonthlyDownload(currentDir, logs, monthLabel);
+          showFeedback("Archivo CSV descargado.");
         });
       }
 
@@ -1302,7 +2099,7 @@
       if (tabAdmin) {
         tabAdmin.addEventListener("click", (event) => {
           event.preventDefault();
-          openAdminMode(true);
+          openAdminMode(false);
         });
       }
 
@@ -1361,12 +2158,20 @@
     bindEvents();
     ensureAdminModeButton();
     checkAndRunMonthlyAutoExport(currentDir);
+    checkNewInboxAlerts(currentDir, false);
+    pullMessagesFromCloud(currentDir);
 
     if (wantsAdminMode()) {
       openAdminMode(true);
     } else {
       switchMode("visitor");
     }
+
+    setInterval(() => {
+      pullMessagesFromCloud(currentDir);
+      checkNewInboxAlerts(currentDir, true);
+      renderAppInbox();
+    }, 4000);
   }
 
   if (document.readyState === "loading") {

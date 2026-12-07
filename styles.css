@@ -34,7 +34,6 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  padding-bottom: 56px;
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
@@ -450,5 +449,5 @@ select {
 
 /* Al final para ganar en cascada frente a .card, .unit-card o .sales-box */
 .hidden {
-  display: none !important;
+  display: none;
 }

@@ -4,16 +4,16 @@ const ASSETS_TO_CACHE = [
   "./index.html",
   "./styles.css",
   "./app.js",
-  "./manifest.webmanifest",
+  "./manifest.json",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.jpg"
 ];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE))
-  );
   self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE)).catch(() => {})
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -31,33 +31,23 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function networkFirst(request) {
-  const cache = await caches.open(CACHE_NAME);
-  try {
-    const networkResponse = await fetch(request);
-    if (
-      networkResponse &&
-      networkResponse.status === 200 &&
-      networkResponse.type === "basic"
-    ) {
-      cache.put(request, networkResponse.clone());
-    }
-    return networkResponse;
-  } catch (_) {
-    const cachedResponse = await cache.match(request);
-    if (cachedResponse) return cachedResponse;
-    if (request.mode === "navigate") {
-      return (await cache.match("./index.html")) || Response.error();
-    }
-    return Response.error();
-  }
-}
-
 self.addEventListener("fetch", (event) => {
-  if (event.request.method !== "GET") return;
+  const req = event.request;
+  if (req.method !== "GET") return;
 
-  const url = new URL(event.request.url);
+  const url = new URL(req.url);
+  if (url.hostname.includes("ntfy.sh")) return;
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(networkFirst(event.request));
+  event.respondWith(
+    fetch(req)
+      .then((networkRes) => {
+        if (networkRes && networkRes.status === 200) {
+          const clone = networkRes.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone)).catch(() => {});
+        }
+        return networkRes;
+      })
+      .catch(() => caches.match(req))
+  );
 });
